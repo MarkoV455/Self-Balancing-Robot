@@ -40,6 +40,11 @@ Built as a practical exploration of **control theory**, **sensor fusion**, and *
   <br>
   <i>Figure 2: The physical self-balancing robot prototype (Top view).</i>
 </p>
+<p align="center">
+  <img src="docs/wiring_diagram.png" width="600">
+  <br>
+  <i>Figure 3: System wiring and connection schematic.</i>
+</p>
 
 ##  The Engineering Journey (Why this project is unique)
 
