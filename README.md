@@ -30,7 +30,7 @@ Getting a robot to balance on a desk while tethered to a USB cable is easy. Gett
 
 ##  Interactive Web Simulation
 
-**[Launch the Self-Balancing Robot Lab](https://markov455.github.io/Self-Balacing-Robot/simulation/)**
+**[Launch the Self-Balancing Robot Lab](https://markov455.github.io/Self-Balacing-Robot/simulation)**
 
 To make PID tuning accessible and educational, this project includes a web-based simulator. 
 *   Adjust `Kp`, `Ki`, and `Kd` in real-time.
