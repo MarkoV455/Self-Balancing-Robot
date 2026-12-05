@@ -21,6 +21,9 @@ Built as a practical exploration of **control theory**, **sensor fusion**, and *
 *   **Power:** 9V battery pack (Arduino) + 6V battery pack (Motors)
 *   *Note: A common ground is strictly required between the batteries, driver, and Arduino.*
 
+![My Self-Balancing Robot](images/Robot1.jpg)
+![My Self-Balancing Robot](images/Robot2.jpg)
+
 ##  The Engineering Journey (Why this project is unique)
 
 Getting a robot to balance on a desk while tethered to a USB cable is easy. Getting it to balance on its own is hard. This repository documents several critical "real-world" hurdles:
