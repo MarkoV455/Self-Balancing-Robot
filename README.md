@@ -41,7 +41,7 @@ Built as a practical exploration of **control theory**, **sensor fusion**, and *
   <i>Figure 2: The physical self-balancing robot prototype (Top view).</i>
 </p>
 <p align="center">
-  <img src="docs/wiring.webp" width="600">
+  <img src="images/wiring.webp" width="600">
   <br>
   <i>Figure 3: System wiring and connection schematic.</i>
 </p>
