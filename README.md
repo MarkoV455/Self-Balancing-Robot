@@ -8,9 +8,9 @@ Built as a practical exploration of **control theory**, **sensor fusion**, and *
 
 <p align="center">
   <!-- REPLACE 'robot_balancing.gif' WITH YOUR ACTUAL GIF FILE NAME -->
-  <img src="images/robot_balancing.gif" width="500">
+  <img src="images/robot_gif.gif" width="500">
   <br>
-  <i>Watch the PID controller stabilize the robot after a push.</i>
+  <i>Watch the PID controller stabilize the robot</i>
 </p>
 
 ##  Key Features
