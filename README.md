@@ -64,7 +64,7 @@ To make PID tuning accessible and educational, this project includes a web-based
 
 ##  Getting Started (Physical Build)
 
-1. Wire the components according to the schematic in the `/docs` folder.
+1. Wire the components according to the schematic in the `/image/wiring_2` folder.
 2. Open the `Self_Balancing_Robot.ino` file in the Arduino IDE.
 3. Install the `MPU6050_tockn` library via the Library Manager.
 4. Upload the code. **Keep the robot perfectly still during the initial gyro calibration phase.**
