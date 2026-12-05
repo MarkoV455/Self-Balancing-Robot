@@ -4,6 +4,15 @@ This repository contains the complete source code, hardware documentation, and i
 
 Built as a practical exploration of **control theory**, **sensor fusion**, and **real-world robotics challenges**, this project goes beyond a simple tutorial by documenting the physical limitations (power delivery, motor deadbands, and center of gravity) encountered when moving from a tethered test to a free-standing robot.
 
+##  Demo
+
+<p align="center">
+  <!-- REPLACE 'robot_balancing.gif' WITH YOUR ACTUAL GIF FILE NAME -->
+  <img src="images/robot_balancing.gif" width="500">
+  <br>
+  <i>Watch the PID controller stabilize the robot after a push.</i>
+</p>
+
 ##  Key Features
 
 *   **Physical Build:** A low-cost, 3D-printed chassis powered by an Arduino Uno, MPU6050 (IMU), and an MX1508 dual H-bridge motor driver.
@@ -63,5 +72,5 @@ This repository is actively being developed alongside a research paper. Future i
 *   Adding **wheel encoders** to enable position tracking and speed control (preventing the robot from drifting away).
 *   Formal mathematical modeling of the system's dynamics.
 
-## 📜 License
+##  License
 This project is open-source and available under the [MIT License](LICENSE).
