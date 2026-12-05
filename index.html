@@ -1,0 +1,119 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Self-balancing robot lab</title>
+<style>
+:root{--bg:#f3f5f7;--pn:#fff;--ink:#12171f;--mu:#586273;--ln:#d9dee6;--pid:#1d5fe0;--lqr:#d85f00;--real:#12803f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1218;--pn:#161b24;--ink:#e7ebf1;--mu:#98a3b5;--ln:#29313f;--pid:#6fa2ff;--lqr:#ff9b4e;--real:#4ade80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1218;--pn:#161b24;--ink:#e7ebf1;--mu:#98a3b5;--ln:#29313f;--pid:#6fa2ff;--lqr:#ff9b4e;--real:#4ade80;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:14px 18px;border-bottom:1px solid var(--ln);background:var(--pn)}
+h1{font-size:19px;margin:0;letter-spacing:-.01em}header p{margin:2px 0 0;color:var(--mu);font-size:13px}
+.g{display:grid;grid-template-columns:320px minmax(0,1fr);gap:14px;padding:14px;max-width:1400px;margin:auto}
+@media(max-width:900px){.g{grid-template-columns:1fr}aside{position:static!important;max-height:none!important}}
+aside,.card{background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+aside{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;align-self:start;margin:0}
+details{border-top:1px solid var(--ln);padding:6px 0}summary{cursor:pointer;font-weight:600;padding:3px 0}
+label{display:flex;justify-content:space-between;gap:8px;color:var(--mu);font-size:12px;margin-top:7px}label b{color:var(--ink);font-weight:500}
+input[type=range],select{width:100%}select{margin-top:3px;padding:3px;background:var(--bg);color:var(--ink);border:1px solid var(--ln);border-radius:5px}
+button{font:inherit;padding:5px 10px;border:1px solid var(--ln);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--pid);outline-offset:2px}
+.sm{font-size:12px;color:var(--mu);margin-top:6px}#btns{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+canvas{width:100%;display:block}#cv{height:250px}.pl{height:165px}
+table{border-collapse:collapse;width:100%}td,th{padding:4px 8px;border-bottom:1px solid var(--ln);text-align:right;font-weight:400}th:first-child,td:first-child{text-align:left}
+.wrap{overflow-x:auto}
+</style></head><body>
+<header><h1>Self-balancing robot lab</h1><p>MPU6050 · MX1508 · 2× TT motor · PID and LQR run side by side on the same physics</p></header>
+<div class="g">
+<aside><div id="btns"><button id="bp">Pause</button><button id="br">Restart</button><button id="bd">Re-design LQR</button></div><div class="sm" id="ki"></div><div id="ctl"></div></aside>
+<main>
+<div class="card"><div class="sm" id="info" style="margin:0 0 6px"></div><canvas id="cv"></canvas></div>
+<div class="card wrap"><table id="mt"></table>
+<div class="sm">Real data: load a CSV with columns time, angle(°)[, PWM] to overlay your robot’s log.</div><input type="file" id="rf" accept=".csv,.txt,.tsv"></div>
+<div class="card"><canvas id="p1" class="pl"></canvas></div>
+<div class="card"><canvas id="p2" class="pl"></canvas></div>
+<div class="card"><canvas id="p3" class="pl"></canvas></div>
+<details class="card"><summary>Model and assumptions</summary><p class="sm">Planar wheeled inverted pendulum (Lagrangian) with wheel and gearbox-reflected rotor inertia, no wheel slip. Motor: back-EMF, armature + driver resistance, Coulomb and viscous friction, derived from TT 1:48 datasheet-style values (6 V, 200 rpm, 0.12 N·m, 1.2 A; rotor inertia is an estimate). Battery: open-circuit voltage by chemistry and charge, plus internal resistance, so voltage sags under load. Sensor: MPU6050 accelerometer angle (includes the cart-acceleration error) plus gyro with noise and bias, fused by a complementary filter, 8-bit PWM, fixed loop time. LQR is solved from the linearised model; it keeps its old gains when the hardware changes unless auto-redesign is on. Not modelled: motor inductance, PWM ripple, backlash, wheel slip, I²C jitter. Arduino supply only matters as a brown-out check (Vin below 6 V).</p></details>
+</main></div>
+<script>
+const $=i=>document.getElementById(i),g=9.81,DG=Math.PI/180,CH={alk:[1.6,1.1,.25],nimh:[1.4,1.1,.04],li:[4.2,3.3,.08]};
+const SP=[
+['Chassis','M','Body mass',[.2,1.2,.01],.45,' kg'],['Chassis','l','COM height over axle',[.04,.2,.005],.09,' m'],['Chassis','mw','Wheel mass (each)',[.01,.08,.005],.03,' kg'],['Chassis','r','Wheel radius',[.02,.05,.0025],.0325,' m'],
+['Motors','ratio','TT gearbox',[[48,'1:48 · 200 rpm'],[90,'1:90 · 107 rpm'],[120,'1:120 · 80 rpm']],48],['Motors','cf','Gearbox friction (at 1:48)',[0,.04,.001],.012,' N·m'],
+['Power','chem','Motor battery',[['alk','Alkaline AA 1.5 V'],['nimh','NiMH AA 1.2 V'],['li','Li-ion 3.7 V']],'alk'],['Power','cells','Cells in motor pack',[2,8,1],4,''],['Power','soc','Battery charge',[5,100,1],100,' %'],['Power','rdrv','MX1508 + wiring resistance',[0,2,.05],.4,' Ω'],['Power','lcells','Arduino pack AA cells',[3,8,1],6,''],
+['Sensor','dt','Loop time',[2,20,1],5,' ms'],['Sensor','sa','Accel noise σ',[0,5,.1],1,' °'],['Sensor','sg','Gyro noise σ',[0,3,.05],.4,' °/s'],['Sensor','gb','Gyro bias',[0,3,.1],.5,' °/s'],['Sensor','off','Angle offset (COM miscalibration)',[-3,3,.1],.2,' °'],['Sensor','alpha','Complementary filter α',[.9,.999,.001],.98,''],['Sensor','db','PWM dead-band offset',[0,80,1],0,' /255'],
+['PID','kp','Kp',[0,150,1],30,' PWM/°'],['PID','ki','Ki',[0,300,1],40,' PWM/(°·s)'],['PID','kd','Kd',[0,10,.1],2,' PWM/(°/s)'],
+['LQR','qx','Q position',[.1,100,.1],1,''],['LQR','qth','Q tilt',[1,1000,1],100,''],['LQR','qv','Q velocity',[.1,100,.1],1,''],['LQR','qw','Q tilt rate',[.1,100,.1],1,''],['LQR','R','R (control cost)',[.1,10,.1],1,''],['LQR','enc','Wheel encoder available (x, ẋ)',true,true],['LQR','auto','Auto-redesign on hardware change',true,false],
+['Experiment','tilt','Initial tilt',[-15,15,.5],4,' °'],['Experiment','F','Push force',[0,1.5,.05],.3,' N'],['Experiment','tp','Push at',[.5,15,.5],3,' s'],['Experiment','dur','Duration',[3,30,1],10,' s'],['Experiment','speed','Sim speed',[.1,2,.1],1,'×'],['Experiment','flip','Flip sign of real data',true,false]];
+const p={},LQRK=new Set(['qx','qth','qv','qw','R','dt']),HW=new Set(['M','l','mw','r','cf','cells','soc','rdrv','ratio','chem']),gr={};
+SP.forEach(([G,k,l,t,v,u=''])=>{let d=gr[G];if(!d){d=gr[G]=document.createElement('details');d.open=Object.keys(gr).length<4;d.innerHTML='<summary>'+G+'</summary>';$('ctl').appendChild(d)}
+p[k]=v;const w=document.createElement('div');
+if(typeof t=='boolean')w.innerHTML='<label><span><input type="checkbox" '+(v?'checked':'')+'> '+l+'</span></label>';
+else if(t[0].length)w.innerHTML='<label>'+l+'</label><select>'+t.map(o=>'<option value="'+o[0]+'"'+(o[0]==v?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>';
+else w.innerHTML='<label>'+l+'<b>'+v+u+'</b></label><input type="range" min="'+t[0]+'" max="'+t[1]+'" step="'+t[2]+'" value="'+v+'">';
+d.appendChild(w);const i=w.querySelector('input,select');
+i.oninput=()=>{p[k]=i.type=='checkbox'?i.checked:(isNaN(i.value)?i.value:+i.value);const b=w.querySelector('b');if(b)b.textContent=i.value+u;change(k)}});
+const Z=(n,m)=>Array.from({length:n},()=>Array(m).fill(0)),mm=(A,B)=>A.map(r=>B[0].map((_,j)=>r.reduce((s,a,k)=>s+a*B[k][j],0))),T=A=>A[0].map((_,j)=>A.map(r=>r[j])),ad=(A,B,c=1)=>A.map((r,i)=>r.map((a,j)=>a+c*B[i][j]));
+function der(){const n=+p.ratio,s=n/48,C=CH[p.chem],vc=C[1]+(C[0]-C[1])*Math.pow(p.soc/100,.7);
+return{M:p.M,l:p.l,r:p.r,Ke:6*s/20.94,Kt:.1*s,Re:5+p.rdrv,Rb:p.cells*C[2],Voc:p.cells*vc,Jm2:5e-7*n*n,b:.002*s*s,cf:p.cf*s,mc:p.M+3*p.mw,Ic:p.M*p.l*p.l/3}}
+function lin(d){const{r,M,l,mc,Jm2,Re,Ke,Kt,b,Voc}=d,au=2*Kt*Voc/Re,c=2*(Kt*Ke/Re+b),m11=mc+Jm2/r/r,m12=M*l-Jm2/r,m22=M*l*l+d.Ic+Jm2,det=m11*m22-m12*m12,
+f1=[0,0,-c/r/r,c/r],f2=[0,M*g*l,c/r,-c],u1=au/r,u2=-au;
+return[[[0,0,1,0],[0,0,0,1],f1.map((_,i)=>(m22*f1[i]-m12*f2[i])/det),f1.map((_,i)=>(-m12*f1[i]+m11*f2[i])/det)],[[0],[0],[(m22*u1-m12*u2)/det],[(-m12*u1+m11*u2)/det]]]}
+function dis(A,B,h){const E=Z(4,4).map((r,i)=>r.map((_,j)=>+(i==j)));let Ad=E,S=E.map(r=>r.map(v=>v*h)),P=E;
+for(let k=1;k<9;k++){P=mm(P,A).map(r=>r.map(v=>v*h/k));Ad=ad(Ad,P);S=ad(S,P.map(r=>r.map(v=>v*h/(k+1))))}return[Ad,mm(S,B)]}
+function lqr(d,h){const[A,B]=lin(d),[Ad,Bd]=dis(A,B,h),Q=[[p.qx,0,0,0],[0,p.qth,0,0],[0,0,p.qv,0],[0,0,0,p.qw]];let P=Q,K=[[0,0,0,0]];
+for(let i=0;i<8000;i++){const BtP=mm(T(Bd),P),s=p.R+mm(BtP,Bd)[0][0],G=mm(BtP,Ad);K=G.map(r=>r.map(v=>v/s));
+const Pn=ad(ad(Q,mm(mm(T(Ad),P),Ad)),mm(T(G),K),-1);let df=0;Pn.forEach((r,a)=>r.forEach((v,b)=>df+=Math.abs(v-P[a][b])));P=Pn;if(df<1e-9)break}return K[0]}
+let Kg,dsg,vin,n=0,acc=0,run=true,fin=false,real=null;
+const hw=()=>JSON.stringify([p.M,p.l,p.mw,p.r,p.cf,p.cells,p.soc,p.rdrv,p.ratio,p.chem]);
+function kinfo(){$('ki').textContent='LQR u = −K·z. K in PWM per m, °, m/s, °/s: '+[Kg[0]*255,Kg[1]*255*DG,Kg[2]*255,Kg[3]*255*DG].map(v=>v.toFixed(1)).join(' · ')+(dsg!=hw()?' (stale: hardware changed since design)':'')}
+function design(){Kg=lqr(der(),p.dt/1e3);dsg=hw()}
+function change(k){if(k=='speed'||k=='flip')return;if(LQRK.has(k)||(p.auto&&(HW.has(k)||k=='auto')))design();reset()}
+const rng=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+class Rob{constructor(ty){this.ty=ty}
+init(){this.d=der();this.s=[0,p.tilt*DG,0,0];this.acc=0;this.I=0;this.u=0;this.pwm=0;this.fall=null;this.thh=null;this.rec={t:[],th:[],pwm:[],x:[]};const r=rng(12345);this.n=()=>Math.sqrt(-2*Math.log(r()||1e-9))*Math.cos(6.2832*r())}
+tick(t){const[x,th,v,w]=this.s,dt=p.dt/1e3;
+const ac=Math.atan2(g*Math.sin(th)+this.acc*Math.cos(th),g*Math.cos(th)-this.acc*Math.sin(th))/DG+p.off+p.sa*this.n(),gy=w/DG+p.gb+p.sg*this.n();
+this.thh=this.thh===null?ac:p.alpha*(this.thh+gy*dt)+(1-p.alpha)*ac;let pwm;
+if(this.ty=='pid'){this.I=Math.max(-150,Math.min(150,this.I+p.ki*this.thh*dt));pwm=p.kp*this.thh+this.I+p.kd*gy}
+else{const z=[p.enc?x:0,this.thh*DG,p.enc?v:0,gy*DG];pwm=-255*Kg.reduce((s,k,i)=>s+k*z[i],0)}
+pwm=Math.max(-255,Math.min(255,pwm));if(Math.abs(pwm)>1)pwm+=Math.sign(pwm)*p.db;pwm=Math.max(-255,Math.min(255,Math.round(pwm)));
+if(Math.abs(th)>40*DG&&this.fall===null)this.fall=t;if(this.fall!==null||vin<6)pwm=0;this.pwm=pwm;this.u=pwm/255}
+f(s,u,F){const d=this.d,[x,th,v,w]=s,om=v/d.r-w,i=(u*d.Voc-d.Ke*om)/(d.Re+2*d.Rb*u*u),tau=2*(d.Kt*i-d.b*om-d.cf*Math.tanh(om/.3)),sn=Math.sin(th),cs=Math.cos(th),
+m11=d.mc+d.Jm2/d.r/d.r,m12=d.M*d.l*cs-d.Jm2/d.r,m22=d.M*d.l*d.l+d.Ic+d.Jm2,f1=tau/d.r+F+d.M*d.l*sn*w*w,f2=-tau+d.M*g*d.l*sn+F*d.l*cs,det=m11*m22-m12*m12;
+return[v,w,(m22*f1-m12*f2)/det,(-m12*f1+m11*f2)/det]}
+step(n){const t=n/1e3,h=.001;if(n%p.dt==0)this.tick(t);
+if(n%10==0){const a=this.rec,s=this.s;a.t.push(t);a.th.push(s[1]/DG);a.pwm.push(this.pwm);a.x.push(s[0])}
+const F=(t>=p.tp&&t<p.tp+.1)?p.F:0,s=this.s,u=this.u,A=(k,c)=>s.map((x,i)=>x+c*k[i]),k1=this.f(s,u,F),k2=this.f(A(k1,h/2),u,F),k3=this.f(A(k2,h/2),u,F),k4=this.f(A(k3,h),u,F);
+this.acc=k1[2];this.s=s.map((x,i)=>x+h/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]));
+if(Math.abs(this.s[1])>1.5){this.s[1]=Math.sign(this.s[1])*1.5;this.s[2]=this.s[3]=0}}}
+const rb=[new Rob('pid'),new Rob('lqr')];
+function reset(){n=0;acc=0;run=true;fin=false;$('bp').textContent='Pause';rb.forEach(b=>b.init());const d=rb[0].d;vin=p.lcells*(1.1+.5*Math.pow(p.soc/100,.7));
+$('info').textContent='Motor pack '+d.Voc.toFixed(1)+' V open-circuit · no-load ≈ '+Math.round(d.Voc/d.Ke*9.549)+' rpm · motors start moving at PWM ≈ '+Math.ceil(255*d.cf*d.Re/(d.Kt*d.Voc))+' · Arduino Vin '+vin.toFixed(1)+' V'+(vin<6?' (brown-out: controller off)':vin<7?' (below 7 V recommended)':'');kinfo()}
+function plot(id,ttl,S,mn){const cv=$(id),W=cv.clientWidth,H=cv.clientHeight,dp=devicePixelRatio||1;cv.width=W*dp;cv.height=H*dp;const c=cv.getContext('2d');c.scale(dp,dp);
+const cs=getComputedStyle(document.documentElement),C=k=>cs.getPropertyValue('--'+k).trim();let lo=1e9,hi=-1e9;S.forEach(s=>s.y.forEach(v=>{if(v<lo)lo=v;if(v>hi)hi=v}));if(lo>hi){lo=-1;hi=1}
+const m=(lo+hi)/2,sp=Math.max(hi-lo,mn)*1.1;lo=m-sp/2;hi=m+sp/2;const L=44,Tp=22,B=18,X=t=>L+t/p.dur*(W-L-8),Y=v=>Tp+(hi-v)/(hi-lo)*(H-Tp-B);
+c.font='11px system-ui';c.fillStyle=C('mu');c.strokeStyle=C('ln');c.lineWidth=1;
+for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,y=Y(v);c.beginPath();c.moveTo(L,y);c.lineTo(W-8,y);c.stroke();c.fillText(v.toFixed(hi-lo<10?1:0),4,y+4)}
+for(let t=0;t<=p.dur;t+=Math.ceil(p.dur/6))c.fillText(t+'s',X(t)-6,H-4);
+c.fillStyle=C('ink');c.font='600 12px system-ui';c.fillText(ttl,L,13);
+c.save();c.beginPath();c.rect(L,Tp-4,W-L-8,H-Tp-B+8);c.clip();
+S.forEach(s=>{c.strokeStyle=C(s.c);c.lineWidth=1.7;c.setLineDash(s.d?[5,3]:[]);c.beginPath();s.y.forEach((v,i)=>{i?c.lineTo(X(s.t[i]),Y(v)):c.moveTo(X(s.t[i]),Y(v))});c.stroke()});c.restore();c.setLineDash([]);
+S.forEach((s,k)=>{c.fillStyle=C(s.c);c.fillText(s.n,W-(S.length-k)*44,13)})}
+const MT=b=>{const a=b.rec,m=a.th.length;if(!m)return['–','–','–','–','–'];return[Math.sqrt(a.th.reduce((s,v)=>s+v*v,0)/m).toFixed(2),Math.max(...a.th.map(Math.abs)).toFixed(1),(a.pwm.reduce((s,v)=>s+Math.abs(v),0)/m).toFixed(0),(a.x[m-1]*100).toFixed(0),b.fall!==null?'fell at '+b.fall.toFixed(1)+' s':'upright']};
+function draw(){const cs=getComputedStyle(document.documentElement),C=k=>cs.getPropertyValue('--'+k).trim(),cv=$('cv'),W=cv.clientWidth,H=cv.clientHeight,dp=devicePixelRatio||1;cv.width=W*dp;cv.height=H*dp;const c=cv.getContext('2d');c.scale(dp,dp);
+const sc=Math.min(1100,(H-80)/(2*p.l+p.r));
+rb.forEach((b,i)=>{const cx=W*(i+.5)/2,gy=H-26,ay=gy-p.r*sc,[x,th]=b.s,col=C(i?'lqr':'pid');c.strokeStyle=C('ln');c.lineWidth=1;c.beginPath();c.moveTo(i*W/2+8,gy);c.lineTo((i+1)*W/2-8,gy);c.stroke();
+for(let k=Math.floor((x-.5)/.05);k<=Math.ceil((x+.5)/.05);k++){const px=cx+(k*.05-x)*sc;if(Math.abs(px-cx)<W/4-8){c.beginPath();c.moveTo(px,gy);c.lineTo(px,gy+(k%2?4:8));c.stroke()}}
+c.strokeStyle=col;c.lineWidth=3;c.beginPath();c.arc(cx,ay,p.r*sc,0,7);c.stroke();const a=x/p.r;c.lineWidth=1.5;c.beginPath();c.moveTo(cx,ay);c.lineTo(cx+Math.cos(a)*p.r*sc,ay+Math.sin(a)*p.r*sc);c.stroke();
+c.save();c.translate(cx,ay);c.rotate(th);c.globalAlpha=.22;c.fillStyle=col;c.fillRect(-.03*sc,-2*p.l*sc,.06*sc,2*p.l*sc);c.globalAlpha=1;c.lineWidth=2;c.strokeRect(-.03*sc,-2*p.l*sc,.06*sc,2*p.l*sc);c.beginPath();c.arc(0,-p.l*sc,3,0,7);c.fillStyle=col;c.fill();c.restore();
+c.fillStyle=C('ink');c.font='600 13px system-ui';c.fillText(i?'LQR':'PID',i*W/2+12,20);c.fillStyle=C('mu');c.font='12px system-ui';c.fillText('tilt '+(th/DG).toFixed(1)+'°  x '+(x*100).toFixed(0)+' cm'+(b.fall!==null?'  · fell at '+b.fall.toFixed(2)+' s':''),i*W/2+12,38)});
+const fl=p.flip?-1:1,ry=real?real.y.map(v=>v*fl):[],a=MT(rb[0]),b=MT(rb[1]),r=real?[Math.sqrt(ry.reduce((s,v)=>s+v*v,0)/ry.length).toFixed(2),Math.max(...ry.map(Math.abs)).toFixed(1),real.q?(real.q.reduce((s,v)=>s+Math.abs(v),0)/real.q.length).toFixed(0):'–','–','–']:['–','–','–','–','–'];
+$('mt').innerHTML='<tr><th></th><th style="color:var(--pid)">PID</th><th style="color:var(--lqr)">LQR</th><th style="color:var(--real)">Real</th></tr>'+['RMS tilt (°)','Peak tilt (°)','Mean |PWM|','Position at end (cm)','Result'].map((l,i)=>'<tr><td>'+l+'</td><td>'+a[i]+'</td><td>'+b[i]+'</td><td>'+r[i]+'</td></tr>').join('');
+const S1=[{t:rb[0].rec.t,y:rb[0].rec.th,c:'pid',n:'PID'},{t:rb[1].rec.t,y:rb[1].rec.th,c:'lqr',n:'LQR'}],S2=[{t:rb[0].rec.t,y:rb[0].rec.pwm,c:'pid',n:'PID'},{t:rb[1].rec.t,y:rb[1].rec.pwm,c:'lqr',n:'LQR'}];
+if(real){S1.push({t:real.t,y:ry,c:'real',n:'Real',d:1});if(real.q)S2.push({t:real.t,y:real.q,c:'real',n:'Real',d:1})}
+plot('p1','Tilt angle (°)',S1,4);plot('p2','Motor command (PWM, −255 to 255)',S2,60);plot('p3','Wheel position (cm)',[{t:rb[0].rec.t,y:rb[0].rec.x.map(v=>v*100),c:'pid',n:'PID'},{t:rb[1].rec.t,y:rb[1].rec.x.map(v=>v*100),c:'lqr',n:'LQR'}],4)}
+$('bp').onclick=()=>{if(fin)reset();else{run=!run;$('bp').textContent=run?'Pause':'Run'}};$('br').onclick=reset;$('bd').onclick=()=>{design();reset()};
+$('rf').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(x=>{const R={t:[],y:[],q:[]};x.split(/\r?\n/).forEach(l=>{const a=l.trim().split(/[,;\t ]+/).map(Number);if(a.length>1&&isFinite(a[0])&&isFinite(a[1])){R.t.push(a[0]);R.y.push(a[1]);R.q.push(a[2])}});
+if(R.t.length){const t0=R.t[0];R.t=R.t.map(t=>t-t0);if(R.t[R.t.length-1]>1000)R.t=R.t.map(t=>t/1000);if(!R.q.every(isFinite))R.q=null;real=R}draw()})};
+let last=performance.now();
+function frame(now){const d=Math.min(now-last,40);last=now;if(run){acc+=d*p.speed;while(acc>=1){acc--;if(n>p.dur*1000){run=false;fin=true;$('bp').textContent='Replay';break}rb.forEach(b=>b.step(n));n++}}draw();requestAnimationFrame(frame)}
+design();reset();requestAnimationFrame(frame);
+</script></body></html>
