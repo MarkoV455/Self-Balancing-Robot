@@ -1,0 +1,210 @@
+#include <Wire.h>
+#include <MPU6050_tockn.h>
+
+MPU6050 mpu6050(Wire);
+
+// --- Verified Motor Pins (MX1508) ---
+const int A_IN1 = 11;   // Right Forward
+const int A_IN2 = 3;    // Right Backward
+const int B_IN1 = 9;    // Left Forward
+const int B_IN2 = 10;   // Left Backward
+
+// --- Fixed 200 Hz Control Loop ---
+const unsigned long LOOP_US      = 5000;
+const unsigned long TELEMETRY_MS = 60;
+
+// --- Safety & Arming Thresholds ---
+const float FALL_ANGLE          = 35.0; // Cut motors if tilt exceeds +-35 deg
+const float ARM_ANGLE           = 3.5;  // Hold within +-3.5 deg of targetAngle to arm
+const unsigned long ARM_HOLD_MS = 500;  // Must hold upright for 0.5 s before engaging
+
+// --- Tunable PID & Motor Parameters ---
+float targetAngle = 0.0;    // Exact upright angle [deg] (capture live with 'c')
+float Kp = 20.0;            // Proportional stiffness
+float Ki = 0.0;             // Keep 0 while tuning Kp, Kd, and targetAngle
+float Kd = 0.95;            // Derivative damping from gyro rate
+int   minPwm = 45;          // Minimum PWM that moves the loaded robot on the floor
+
+// --- State Variables ---
+float error = 0.0;
+float integral = 0.0;
+float filteredGyroX = 0.0;
+float pidOutput = 0.0;
+
+bool armed = false;         // Always starts false on power-on or reset
+bool motorsEnabled = true;
+bool showTelemetry = true;
+
+unsigned long uprightStartMs = 0;
+unsigned long lastLoopUs = 0;
+unsigned long lastTelMs = 0;
+
+void setup() {
+  // Immediately force all motor pins LOW so reset never spins the wheels
+  pinMode(A_IN1, OUTPUT);
+  pinMode(A_IN2, OUTPUT);
+  pinMode(B_IN1, OUTPUT);
+  pinMode(B_IN2, OUTPUT);
+  stopMotors();
+
+  Serial.begin(115200);
+  Wire.begin();
+  Wire.setClock(400000);
+
+  mpu6050.begin();
+  Serial.println(F("Calibrating gyro - keep robot completely still..."));
+  mpu6050.calcGyroOffsets(true);
+  Serial.println(F("\nCalibration done! Hold robot upright for 0.5s to arm."));
+  printSettings();
+
+  lastLoopUs = micros();
+}
+
+void loop() {
+  handleSerial();
+
+  unsigned long nowUs = micros();
+  if (nowUs - lastLoopUs < LOOP_US) return;
+  float dt = (nowUs - lastLoopUs) / 1000000.0;
+  lastLoopUs = nowUs;
+  if (dt > 0.05) dt = 0.05;
+
+  // Read angle and angular velocity
+  mpu6050.update();
+  float currentAngle = mpu6050.getAngleX();
+  filteredGyroX = 0.35 * filteredGyroX + 0.65 * mpu6050.getGyroX();
+
+  error = targetAngle - currentAngle;
+  unsigned long nowMs = millis();
+
+  // --- Safety Arming & Fall Detection ---
+  if (!armed) {
+    stopMotors();
+    integral = 0.0;
+    pidOutput = 0.0;
+
+    if (motorsEnabled && abs(error) < ARM_ANGLE) {
+      if (uprightStartMs == 0) uprightStartMs = nowMs;
+      if (nowMs - uprightStartMs >= ARM_HOLD_MS) {
+        armed = true;
+        integral = 0.0;
+        Serial.println(F("ARMED - balancing active!"));
+      }
+    } else {
+      uprightStartMs = 0;
+    }
+  } else {
+    if (!motorsEnabled || abs(error) > FALL_ANGLE) {
+      armed = false;
+      uprightStartMs = 0;
+      integral = 0.0;
+      pidOutput = 0.0;
+      stopMotors();
+      Serial.println(F("DISARMED - motors stopped."));
+    }
+  }
+
+  // --- Clean PID Calculation ---
+  if (armed) {
+    float P = error * Kp;
+
+    integral += error * Ki * dt;
+    integral = constrain(integral, -60.0, 60.0);
+
+    // d(error)/dt = -gyroX when targetAngle is constant
+    float D = -filteredGyroX * Kd;
+
+    pidOutput = constrain(P + integral + D, -255.0, 255.0);
+    driveMotors(pidOutput);
+  }
+
+  // --- Throttled Serial Telemetry ---
+  if (showTelemetry && (nowMs - lastTelMs >= TELEMETRY_MS)) {
+    lastTelMs = nowMs;
+    Serial.print(F("Ang:"));   Serial.print(currentAngle, 2);
+    Serial.print(F(" | Err:")); Serial.print(error, 2);
+    Serial.print(F(" | Out:")); Serial.print(pidOutput, 0);
+    Serial.print(F(" | Arm:")); Serial.println(armed ? 1 : 0);
+  }
+}
+
+void driveMotors(float output) {
+  float mag = abs(output);
+
+  if (mag < 1.5) {
+    stopMotors();
+    return;
+  }
+
+  int pwm = minPwm + (int)((mag - 1.5) * (255 - minPwm) / (255.0 - 1.5));
+  pwm = constrain(pwm, 0, 255);
+
+  if (output > 0) {
+    analogWrite(A_IN1, pwm);
+    analogWrite(A_IN2, 0);
+    analogWrite(B_IN1, pwm);
+    analogWrite(B_IN2, 0);
+  } else {
+    analogWrite(A_IN1, 0);
+    analogWrite(A_IN2, pwm);
+    analogWrite(B_IN1, 0);
+    analogWrite(B_IN2, pwm);
+  }
+}
+
+void stopMotors() {
+  analogWrite(A_IN1, 0);
+  analogWrite(A_IN2, 0);
+  analogWrite(B_IN1, 0);
+  analogWrite(B_IN2, 0);
+}
+
+// --- Live Serial Tuning (115200 baud, Newline) ---
+void handleSerial() {
+  static char buf[24];
+  static byte idx = 0;
+
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (idx > 0) {
+        buf[idx] = '\0';
+        parseCommand(buf);
+        idx = 0;
+      }
+    } else if (idx < sizeof(buf) - 1) {
+      buf[idx++] = c;
+    }
+  }
+}
+
+void parseCommand(char *line) {
+  char *cmd = strtok(line, " ");
+  char *valStr = strtok(NULL, " ");
+  if (!cmd) return;
+  float val = valStr ? atof(valStr) : 0.0;
+
+  if      (!strcmp(cmd, "p")) { Kp = val; }
+  else if (!strcmp(cmd, "i")) { Ki = val; integral = 0; }
+  else if (!strcmp(cmd, "d")) { Kd = val; }
+  else if (!strcmp(cmd, "z")) { minPwm = constrain((int)val, 0, 120); }
+  else if (!strcmp(cmd, "o")) { targetAngle = val; }
+  else if (!strcmp(cmd, "c")) { targetAngle = mpu6050.getAngleX(); Serial.println(F("Captured current angle as targetAngle!")); }
+  else if (!strcmp(cmd, "e")) {
+    motorsEnabled = !motorsEnabled;
+    if (!motorsEnabled) { armed = false; stopMotors(); }
+    Serial.println(motorsEnabled ? F("Motors ENABLED") : F("Motors DISABLED"));
+  }
+  else if (!strcmp(cmd, "v")) { showTelemetry = !showTelemetry; }
+  else if (strcmp(cmd, "?"))  { Serial.println(F("Commands: p <v>, i <v>, d <v>, z <minPwm>, o <deg>, c, e, v, ?")); return; }
+
+  printSettings();
+}
+
+void printSettings() {
+  Serial.print(F("Kp="));       Serial.print(Kp, 2);
+  Serial.print(F("  Ki="));     Serial.print(Ki, 2);
+  Serial.print(F("  Kd="));     Serial.print(Kd, 2);
+  Serial.print(F("  minPwm=")); Serial.print(minPwm);
+  Serial.print(F("  target=")); Serial.println(targetAngle, 2);
+}
