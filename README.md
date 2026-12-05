@@ -21,8 +21,8 @@ Built as a practical exploration of **control theory**, **sensor fusion**, and *
 *   **Power:** 9V battery pack (Arduino) + 6V battery pack (Motors)
 *   *Note: A common ground is strictly required between the batteries, driver, and Arduino.*
 
-![My Self-Balancing Robot](images/Robot1.jpg)
-![My Self-Balancing Robot](images/Robot2.jpg)
+<img src="images/Robot1.jpg" alt="Robot Front View" width="400" height="400">
+<img src="images/Robot2.jpg" alt="Robot Front View" width="400" height="400">
 
 ##  The Engineering Journey (Why this project is unique)
 
